@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "CommonJS",
+    "jsx": "react-jsx",
+    "skipLibCheck": true,
+    "strict": true,
+    "rootDir": ".",
+    "outDir": "node_modules/.tmp/workspace-tests"
+  },
+  "include": ["api/**/*.ts", "src/lib/cricket.ts", "src/components/match/**/*.tsx"]
+}
