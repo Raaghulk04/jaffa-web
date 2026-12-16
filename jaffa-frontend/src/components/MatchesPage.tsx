@@ -1,6 +1,5 @@
 import { useMemo, useRef } from 'react'
-import type { CSSProperties } from 'react'
-import { filterMatches } from '../lib/matches'
+import { filterMatches, teamStyle } from '../lib/matches'
 import type { SearchableMatch, Team } from '../lib/matches'
 
 interface Props {
@@ -17,7 +16,7 @@ interface Props {
 }
 
 export function TeamBadge({ team }: { team: Team }) {
-  return <span className="team-badge" style={{ '--team-color': team.color, '--team-background': team.background } as CSSProperties}>{team.code}</span>
+  return <span className="team-badge" style={teamStyle(team)}>{team.code}</span>
 }
 
 export function MatchesPage({ matches, status, query, season, team, visible, onSearch, onClear, onLoadMore, onRetry }: Props) {

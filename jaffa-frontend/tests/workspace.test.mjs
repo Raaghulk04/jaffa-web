@@ -14,6 +14,12 @@ const { OverGrid } = require(join(build, 'src/components/match/OverGrid.js'))
 const { ScenarioEditor } = require(join(build, 'src/components/match/ScenarioEditor.js'))
 const { Scorecard } = require(join(build, 'src/components/match/Scorecard.js'))
 const { SimulationResults } = require(join(build, 'src/components/match/SimulationResults.js'))
+const { RunsComparison } = require(join(build, 'src/components/match/RunsComparison.js'))
+const { runChartGeometry, historicalAtBall, nearestRunPoint } = require(join(build, 'src/lib/run-chart.js'))
+const { makePlanRequest, upsertSelection, planProblems, scenarioPlayerOptions } = require(join(build, 'src/lib/scenario.js'))
+const { PlayerResults } = require(join(build, 'src/components/match/PlayerResults.js'))
+const { ExampleScorecard } = require(join(build, 'src/components/match/ExampleScorecard.js'))
+const { BaselineComparison } = require(join(build, 'src/components/match/BaselineComparison.js'))
 
 const ball = (changes = {}) => ({ batter: 'A1', non_striker: 'A2', bowler: 'B1', runs: { batter: 0, extras: 0, total: 0 }, ...changes })
 const over = (index, bowler = 'B1') => ({ over: index, deliveries: Array.from({ length: 6 }, () => ball({ bowler })) })
@@ -22,6 +28,118 @@ const fixture = () => ({ match_id: 'fixture', info: { date: '2025-05-01', season
 } }, innings: [{ team: 'A', overs: [over(0), over(1, 'B2')] }, { team: 'B', target: { runs: 101, overs: 20 }, overs: [] }] })
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props))
 const noop = () => {}
+
+const graphFixture = (innings = 1) => ({ innings, team: innings === 1 ? 'A' : 'B', start_ball: 7,
+  change_ball: innings === 1 ? 7 : null, scheduled_balls: 18, incomplete_runs: 0,
+  historical: [{ legal_balls: 0, score: 0 }, { legal_balls: 6, score: 10 }, { legal_balls: 7, score: 10 }, { legal_balls: 12, score: 20 }],
+  simulated: [{ legal_balls: 0, median: 0, p10: 0, p90: 0, samples: 20, finished: 0 },
+    { legal_balls: 6, median: 10, p10: 10, p90: 10, samples: 20, finished: 0 },
+    { legal_balls: 7, median: 16, p10: 16, p90: 16, samples: 20, finished: 0 },
+    { legal_balls: 12, median: 27, p10: 20, p90: 34, samples: 20, finished: 5 },
+    { legal_balls: 15, median: 32, p10: 21, p90: 40, samples: 20, finished: 20 }],
+})
+
+test('scenario additions preserve previous edits, sort in time and replace duplicates', () => {
+  const view = buildInnings(fixture().innings[0])
+  const later = { kind: 'delivery', index: 8, outcome: 4, player: '' }
+  const first = { kind: 'delivery', index: 1, outcome: 6, player: '' }
+  const bowling = { kind: 'bowler', overIndex: 1, player: 'B3' }
+  let plan = upsertSelection([], later, view)
+  plan = upsertSelection(plan, first, view)
+  plan = upsertSelection(plan, bowling, view)
+  assert.deepEqual(plan, [first, bowling, later])
+  plan = upsertSelection(plan, { ...later, outcome: 2 }, view)
+  assert.equal(plan.length, 3); assert.equal(plan[2].outcome, 2)
+})
+
+test('plan request has one changes array with an explicit optional baseline', () => {
+  const plan = [{ kind: 'delivery', index: 1, outcome: 6, player: '' }, { kind: 'bowler', overIndex: 1, player: 'B3' }]
+  const request = makePlanRequest('one', 0, plan, 20, true)
+  assert.equal(request.compare_baseline, true); assert.equal(request.changes.length, 2)
+  assert.deepEqual(request.changes[1], { type: 'next_over_bowler', from_over: 1, bowler: 'B3' })
+  assert(!('change' in request)); assert(!('from_over' in request))
+  assert.equal(makePlanRequest('one', 0, [], 20, false), null)
+  assert.equal(makePlanRequest('one', 0, [{ kind: 'delivery', index: 1, outcome: 'W', player: '' }], 20, false), null)
+})
+
+test('adjacent assignments of the same bowler are rejected before submitting', () => {
+  const plan = [{ kind: 'bowler', overIndex: 0, player: 'B3' }, { kind: 'bowler', overIndex: 1, player: 'B3' }]
+  assert.match(planProblems(plan, buildInnings(fixture().innings[0])).join(' '), /consecutive/)
+})
+
+test('scenario picker uses branch history instead of later historical dismissals', () => {
+  const match = fixture()
+  match.innings[0].overs[1].deliveries[0] = ball({ batter: 'A3', wickets: [{ kind: 'bowled', player_out: 'A3' }] })
+  const view = buildInnings(match.innings[0])
+  const earlier = { kind: 'delivery', index: 1, outcome: 6, player: '' }
+  const later = { kind: 'delivery', index: 8, outcome: 'W', player: '' }
+  const options = scenarioPlayerOptions(match, 0, later, [earlier], view)
+  assert.equal(options.find(p => p.name === 'A3').reason, '')
+  assert(options.find(p => p.name === 'A1').reason)
+})
+
+test('player tables explain zero-inclusive means, participation and fixed contributions', () => {
+  const html = render(PlayerResults, { summaries: [{ innings: 1, team: 'A', batting: [
+    { name: 'A1', historical_runs: 42, mean_runs: 42, p10: 42, p90: 42, batting_probability: 1, mean_balls: 20, fixed: true },
+    { name: 'A3', historical_runs: 18, mean_runs: 12.6, p10: 0, p90: 31, batting_probability: .65, mean_balls: 10, fixed: false },
+  ], bowling: [{ name: 'B1', historical_runs: 30, historical_wickets: 2, mean_runs: 28.2, mean_wickets: 1.5, mean_balls: 24, bowling_probability: 1, economy: 7.05 }] }] })
+  assert(html.includes('12.6')); assert(html.includes('65')); assert(html.includes('fixed'))
+  assert(html.includes('include zero')); assert(html.includes('7.05')); assert(html.includes('Chance of bowling'))
+})
+
+test('example scorecard is labelled as one actual sample rather than an average', () => {
+  const html = render(ExampleScorecard, { example: { run: 1, innings: [{ innings: 1, team: 'A', score: 11, wickets: 1, legal_balls: 7, extras: 1,
+    batting: [{ name: 'A1', runs: 10, balls: 7, fours: 1, sixes: 1, appeared: true, dismissal: 'dismissed (simulated)' }],
+    bowling: [{ name: 'B1', balls: 7, runs: 11, wickets: 1 }] }] } })
+  assert(html.includes('Simulation #1')); assert(html.includes('one sampled outcome')); assert(html.includes('not an average'))
+  assert(html.includes('dismissed (simulated)')); assert(!html.includes('caught by'))
+})
+
+test('baseline comparison shows win-probability percentage-point differences', () => {
+  const result = { num_sims: 20, team1: 'A', team2: 'B', team2_win_prob: .4, inn1_scores: [150, 160], inn2_scores: [140, 150],
+    baseline: { team2_win_prob: .6, inn1_scores: [140, 150], inn2_scores: [140, 160] } }
+  const html = render(BaselineComparison, { result, innings: 1 })
+  assert(html.includes('-20 pp')); assert(html.includes('+10 runs')); assert(html.includes('same branch position'))
+  assert(render(BaselineComparison, { result: { ...result, baseline: null }, innings: 1 }).includes('second set of simulations'))
+})
+
+test('run graph plots legal balls on a linear axis and builds finite median/band paths', () => {
+  const graph = graphFixture()
+  const geometry = runChartGeometry(graph)
+  assert.equal(geometry.x(6) - geometry.x(0), geometry.x(12) - geometry.x(6))
+  assert(Math.abs((geometry.x(7) - geometry.x(6)) * 6 - (geometry.x(6) - geometry.x(0))) < .0001)
+  for (const path of [geometry.historical, geometry.median, geometry.band]) assert(!/NaN|Infinity/.test(path))
+  assert(geometry.band.endsWith(' Z'))
+  assert.equal(nearestRunPoint(graph, 6.8), 2)
+  assert.equal(nearestRunPoint(graph, 0), 0)
+})
+
+test('historical readout identifies a completed innings without extending its drawn line', () => {
+  const graph = graphFixture()
+  assert.deepEqual(historicalAtBall(graph, 12), { legal_balls: 12, score: 20, ended: false })
+  assert.deepEqual(historicalAtBall(graph, 15), { legal_balls: 12, score: 20, ended: true })
+  const withWide = { ...graph, historical: [...graph.historical, { legal_balls: 12, score: 21 }] }
+  assert.equal(historicalAtBall(withWide, 12).score, 21)
+  const sharedExtra = { ...graph, start_ball: 7, historical: [
+    { legal_balls: 0, score: 0 }, { legal_balls: 6, score: 10 }, { legal_balls: 6, score: 11 },
+  ] }
+  assert.equal(historicalAtBall(sharedExtra, 6, 10).score, 10)
+  assert.equal(historicalAtBall(sharedExtra, 6, 11).score, 11)
+})
+
+test('comparison includes the uncertainty band, change marker and keyboard/touch slider', () => {
+  const html = render(RunsComparison, { graphs: [graphFixture()], initialInnings: 1 })
+  assert(html.includes('Historical innings vs simulated outcomes'))
+  assert(html.includes('chart-band')); assert(html.includes('chart-change-marker'))
+  assert(html.includes('type="range"')); assert(html.includes('aria-valuetext='))
+  assert(html.includes('Middle 80%')); assert(html.includes('Finished at 2.0'))
+})
+
+test('first-innings scenarios offer a chase graph and explain its changed targets', () => {
+  const html = render(RunsComparison, { graphs: [graphFixture(), graphFixture(2)], initialInnings: 2 })
+  assert(html.includes('Choose graph innings')); assert(html.includes('new target from each simulated first innings'))
+  assert(!html.includes('class="chart-change-marker"'))
+})
 
 test('delivery IDs count illegal balls, while over labels and legal-ball totals do not', () => {
   const view = buildInnings({ team: 'A', overs: [{ over: 0, deliveries: [
