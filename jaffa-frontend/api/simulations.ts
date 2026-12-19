@@ -1,7 +1,8 @@
 import type { SimulationRequest, SimulationResult } from './types'
+import { apiUrl } from './config'
 
 export async function runSimulation(request: SimulationRequest): Promise<SimulationResult> {
-  const response = await fetch('/v1/simulations', {
+  const response = await fetch(apiUrl('/v1/simulations'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),

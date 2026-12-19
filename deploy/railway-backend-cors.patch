@@ -1,0 +1,27 @@
+--- a/api.py
++++ b/api.py
+@@ -7,6 +7,7 @@
+ 
+ import torch
+ from fastapi import APIRouter, FastAPI, HTTPException, Query
++from fastapi.middleware.cors import CORSMiddleware
+ 
+ from inference import compute_trace, load_match, load_match_index, load_model, run_simulation
+ from schemas import SimulationRequest
+@@ -48,6 +49,16 @@
+ 
+ 
+ app = FastAPI(title="Jaffa API", lifespan=lifespan)
++app.add_middleware(
++    CORSMiddleware,
++    allow_origins=[
++        origin.strip().rstrip("/")
++        for origin in os.getenv("JAFFA_ALLOWED_ORIGINS", "").split(",")
++        if origin.strip()
++    ],
++    allow_methods=["GET", "POST"],
++    allow_headers=["Content-Type"],
++)
+ 
+ 
+ @app.get("/health")

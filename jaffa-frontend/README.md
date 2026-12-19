@@ -52,4 +52,6 @@ npm run build
 npm run preview
 ```
 
-The production build is in `dist/`. Configure the production web server to forward `/v1` to the Jaffa backend and serve `index.html` for frontend routes such as `/about` and `/matches/123`. Enable HTTP compression on the server for smaller asset and metadata transfers. The Vite proxy is only for development and local preview.
+The production build is in `dist/`. Set `VITE_API_URL` to the backend's public HTTPS origin before building to call a separately hosted API. Vite embeds this public URL into the build; changing it requires rebuilding. Leave it unset to use relative `/v1` requests with the local Vite proxy or a production reverse proxy. A separately hosted API must allow the frontend origin through CORS.
+
+`public/_redirects` supplies an `index.html` fallback for Railway Websites so refreshing `/about` and `/matches/123` works. Deploy as a static website with output directory `dist` and no start command. See [the Railway deployment walkthrough](../deploy/railway-frontend.md) for the exact frontend settings and backend CORS update. The Vite proxy is only for development and local preview.

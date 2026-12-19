@@ -1,4 +1,5 @@
 import type { MatchDetails } from './types'
+import { apiUrl } from './config'
 
 export interface Match {
   match_id: string;
@@ -17,7 +18,7 @@ interface MatchesResponse {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path);
+  const response = await fetch(apiUrl(path));
   if (!response.ok) throw new Error(`Could not load matches (${response.status}).`);
   return response.json();
 }
